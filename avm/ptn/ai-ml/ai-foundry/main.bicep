@@ -210,9 +210,12 @@ module foundryProject 'modules/project/main.bicep' = {
     accountName: foundryAccount.outputs.name
     location: foundryAccount.outputs.location
     // NOTE: Only creating capability host for the Foundry Account if associated resources are included AND if the agent service subnet is NOT provided.
-    //       When injecting the agent subnet into the Foundry Account, the capability host seems to be automatically created.
+    //       When injecting the agent subnet into the Foundry Account, the capability host is automatically created by Azure via networkInjections.
     createAccountCapabilityHost: (createCapabilityHosts && empty(aiFoundryConfiguration.?networking.?agentServiceSubnetResourceId))
     createProjectCapabilityHost: createCapabilityHosts
+    // Pass agent subnet so project/main.bicep can reference the auto-created Account CapabilityHost as an
+    // existing resource dependency, preventing the race condition on Project CapabilityHost creation.
+    agentSubnetResourceId: aiFoundryConfiguration.?networking.?agentServiceSubnetResourceId
     storageAccountConnection: includeAssociatedResources
       ? {
           resourceName: storageAccount!.outputs.name

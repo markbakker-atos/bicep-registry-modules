@@ -24,6 +24,9 @@ param createAccountCapabilityHost bool
 @description('Required. Whether to create the capability host for the Foundry project. Requires associated resource connections to be provided.')
 param createProjectCapabilityHost bool
 
+@description('Optional. The Resource ID of the agent subnet used for network injection on the Foundry Account. When provided, Azure auto-creates an Account CapabilityHost via networkInjections. This param is used to establish an explicit ARM dependency on that auto-created resource, preventing a race condition where the Project CapabilityHost is created before the Account CapabilityHost reaches Succeeded state.')
+param agentSubnetResourceId string?
+
 @description('Optional. Azure Cosmos DB connection for the project.')
 param cosmosDbConnection azureConnectionType?
 
@@ -62,6 +65,15 @@ resource cosmosDb 'Microsoft.DocumentDB/databaseAccounts@2025-04-15' existing = 
 // only create capability hosts if all the connection info is provided
 var createProjectCapabilityHostInternal = createProjectCapabilityHost && !empty(cosmosDbConnection) && !empty(aiSearchConnection) && !empty(storageAccountConnection)
 var createAccountCapabilityHostInternal = createAccountCapabilityHost && !empty(cosmosDbConnection) && !empty(aiSearchConnection) && !empty(storageAccountConnection)
+
+// When the agent subnet is provided, Azure auto-creates an Account CapabilityHost via networkInjections on the Foundry Account
+// (name pattern: '<accountName>@aml_aiagentservice'). We reference it as existing to create an explicit ARM dependency,
+// ensuring the Project CapabilityHost is not created until the Account CapabilityHost reaches a terminal state.
+var autoCreatedAccountCapabilityHostEnabled = !empty(agentSubnetResourceId) && createProjectCapabilityHostInternal
+resource autoCreatedAccountCapabilityHost 'Microsoft.CognitiveServices/accounts/capabilityHosts@2025-07-01-preview' existing = if (autoCreatedAccountCapabilityHostEnabled) {
+  name: '${accountName}@aml_aiagentservice'
+  parent: foundryAccount
+}
 
 resource project 'Microsoft.CognitiveServices/accounts/projects@2025-07-01-preview' = {
   name: name
@@ -177,6 +189,11 @@ resource capabilityHost 'Microsoft.CognitiveServices/accounts/projects/capabilit
   // Using explicit dependsOn because of dynamic cap host creation
   dependsOn: [
     accountCapabilityHost
+    // Wait for the auto-created Account CapabilityHost when agent subnet network injection is used.
+    // Without this dependency, the Project CapabilityHost creation races against the Account CapabilityHost
+    // auto-provisioning triggered by networkInjections, causing intermittent UserError failures.
+    #disable-next-line no-unnecessary-dependson
+    autoCreatedAccountCapabilityHost
     #disable-next-line no-unnecessary-dependson
     project
     #disable-next-line no-unnecessary-dependson
